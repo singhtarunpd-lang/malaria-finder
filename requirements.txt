@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MalariaNet {% block title %}{% endblock %}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="nav-inner">
+    <a href="/" class="nav-logo">
+      <span class="logo-icon">🔬</span>
+      <span class="logo-text"><em>Malaria</em>Net</span>
+    </a>
+    <div class="nav-links">
+      <a href="/" class="nav-link {% if page=='index' %}active{% endif %}">Detect</a>
+      <a href="/dashboard" class="nav-link {% if page=='dashboard' %}active{% endif %}">Dashboard</a>
+      <a href="/about" class="nav-link {% if page=='about' %}active{% endif %}">Pipeline</a>
+    </div>
+    <div class="nav-badge">
+      <span class="pulse-dot"></span> LIVE
+    </div>
+  </div>
+</nav>
+
+<main>
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-brand"><em>Malaria</em>Net v2.4 · EfficientNetB0 · 97.8% Accuracy</div>
+    <div class="footer-sub">Powered by TensorFlow · Gemini AI · Flask</div>
+  </div>
+</footer>
+
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

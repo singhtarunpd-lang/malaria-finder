@@ -1,0 +1,59 @@
+/**
+ * qa.js — Gemini-powered malaria Q&A chat widget
+ */
+
+const qaInput    = document.getElementById("qaInput");
+const qaBtn      = document.getElementById("qaBtn");
+const qaMessages = document.getElementById("qaMessages");
+
+async function sendQuestion() {
+  const q = qaInput?.value.trim();
+  if (!q) return;
+
+  appendMessage(q, "user");
+  qaInput.value = "";
+  qaBtn.disabled = true;
+  qaBtn.textContent = "…";
+
+  // Typing indicator
+  const typingEl = appendMessage("Thinking…", "assistant typing");
+
+  try {
+    const res  = await fetch("/api/analysis/ask-gemini", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({ question: q }),
+    });
+    const data = await res.json();
+    typingEl.remove();
+
+    if (data.success) {
+      appendMessage(data.answer, "assistant");
+    } else {
+      appendMessage("Sorry, I couldn't get a response: " + (data.error || "unknown error"), "assistant");
+    }
+
+  } catch (err) {
+    typingEl.remove();
+    appendMessage("Network error. Make sure the server is running.", "assistant");
+  } finally {
+    qaBtn.disabled  = false;
+    qaBtn.textContent = "Ask";
+  }
+}
+
+function appendMessage(text, cls) {
+  const div = document.createElement("div");
+  div.className = `qa-msg ${cls}`;
+  if (cls.includes("assistant")) {
+    div.innerHTML = `<strong>MalariaNet AI:</strong> ${text}`;
+  } else {
+    div.innerHTML = `<strong>You:</strong> ${text}`;
+  }
+  qaMessages?.appendChild(div);
+  qaMessages?.scrollTo({ top: qaMessages.scrollHeight, behavior: "smooth" });
+  return div;
+}
+
+qaBtn?.addEventListener("click", sendQuestion);
+qaInput?.addEventListener("keydown", e => { if (e.key === "Enter") sendQuestion(); });

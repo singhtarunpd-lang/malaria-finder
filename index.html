@@ -1,0 +1,60 @@
+/**
+ * main.js — shared utilities loaded on every page
+ */
+
+// ── Drag & drop on upload zone ────────────────────────────────────────────
+const zone = document.getElementById("uploadZone");
+if (zone) {
+  zone.addEventListener("dragover",  e => { e.preventDefault(); zone.classList.add("drag-over"); });
+  zone.addEventListener("dragleave", ()  => zone.classList.remove("drag-over"));
+  zone.addEventListener("drop", e => {
+    e.preventDefault();
+    zone.classList.remove("drag-over");
+    const file = e.dataTransfer?.files?.[0];
+    if (file) window.loadImageFile?.(file);
+  });
+}
+
+// ── Segment control (model selector) ─────────────────────────────────────
+document.querySelectorAll(".seg-control").forEach(ctrl => {
+  ctrl.querySelectorAll(".seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      ctrl.querySelectorAll(".seg-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  });
+});
+
+// ── Shared helpers ────────────────────────────────────────────────────────
+
+/**
+ * Show a transient toast message.
+ */
+window.showToast = function(msg, type = "info") {
+  const toast = document.createElement("div");
+  toast.style.cssText = `
+    position:fixed; bottom:24px; right:24px; z-index:9999;
+    padding:12px 20px; border-radius:8px; font-size:13px; font-weight:600;
+    background:${type === "error" ? "rgba(255,77,109,0.9)" : "rgba(0,200,160,0.9)"};
+    color:#fff; box-shadow:0 4px 20px rgba(0,0,0,0.4);
+    animation: fadeUp 0.3s ease;
+    font-family:'Syne',sans-serif;
+  `;
+  toast.textContent = msg;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3500);
+};
+
+/**
+ * Animate a number from 0 → target over `ms` ms.
+ */
+window.animateNumber = function(el, target, decimals = 1, ms = 800) {
+  const start = performance.now();
+  function frame(now) {
+    const p = Math.min((now - start) / ms, 1);
+    const ease = 1 - Math.pow(1 - p, 3);
+    el.textContent = (target * ease).toFixed(decimals);
+    if (p < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+};

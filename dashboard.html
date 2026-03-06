@@ -1,0 +1,293 @@
+/**
+ * detection.js — upload, predict, show results, Gemini interpretation,
+ *                deep clinical report, sample cells.
+ */
+
+// ── State ─────────────────────────────────────────────────────────────────
+let selectedFile  = null;
+let selectedB64   = null;
+let lastPrediction = null;
+
+// ── Sample cell generator ─────────────────────────────────────────────────
+function generateCellCanvas(type) {
+  const c = document.createElement("canvas");
+  c.width = 68; c.height = 68;
+  const ctx = c.getContext("2d");
+
+  // Blood smear background
+  const r = 218 + Math.random() * 18;
+  ctx.fillStyle = `rgb(${r},${175 + Math.random() * 20},${162 + Math.random() * 18})`;
+  ctx.fillRect(0, 0, 68, 68);
+
+  // RBC
+  const cx = 34 + (Math.random() - 0.5) * 8;
+  const cy = 34 + (Math.random() - 0.5) * 8;
+  const rr = 22 + Math.random() * 4;
+  const g = ctx.createRadialGradient(cx - 4, cy - 4, 2, cx, cy, rr);
+  g.addColorStop(0, "rgba(240,190,185,0.95)");
+  g.addColorStop(0.65, "rgba(218,148,142,0.85)");
+  g.addColorStop(1, "rgba(180,100,96,0.35)");
+  ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+  ctx.fillStyle = g; ctx.fill();
+
+  if (type === "p") {
+    // Parasite dots (Giemsa purple stain)
+    const nSpots = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < nSpots; i++) {
+      const sx = cx + (Math.random() - 0.5) * rr * 1.3;
+      const sy = cy + (Math.random() - 0.5) * rr * 1.3;
+      const sr = 1.5 + Math.random() * 2.5;
+      ctx.beginPath(); ctx.arc(sx, sy, sr + 2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(100,0,150,0.18)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(70,0,110,${0.75 + Math.random() * 0.2})`; ctx.fill();
+    }
+    // Ring form
+    const rx = cx + (Math.random() - 0.5) * 8;
+    const ry = cy + (Math.random() - 0.5) * 8;
+    ctx.beginPath(); ctx.arc(rx, ry, 3.5 + Math.random() * 2, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(60,0,95,0.65)"; ctx.lineWidth = 1.5; ctx.stroke();
+  } else {
+    // Biconcave dimple
+    ctx.beginPath(); ctx.arc(cx, cy, rr * 0.38, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(175,120,115,0.28)"; ctx.fill();
+  }
+
+  return c;
+}
+
+// Build sample grid
+const sampleGrid = document.getElementById("sampleGrid");
+const sampleTypes = ["p", "p", "p", "p", "u", "u", "u", "u"];
+if (sampleGrid) {
+  sampleTypes.forEach((t, idx) => {
+    const wrap = document.createElement("div");
+    wrap.className = "sample-cell";
+
+    const canvas = generateCellCanvas(t);
+    wrap.appendChild(canvas);
+
+    const tag = document.createElement("div");
+    tag.className = `sample-tag ${t}`;
+    tag.textContent = t === "p" ? "PARASIT." : "UNINF.";
+    wrap.appendChild(tag);
+
+    wrap.addEventListener("click", () => {
+      document.querySelectorAll(".sample-cell").forEach(s => s.classList.remove("selected"));
+      wrap.classList.add("selected");
+
+      // Convert canvas to Blob → File
+      canvas.toBlob(blob => {
+        selectedFile = new File([blob], `sample_${idx}.png`, { type: "image/png" });
+        canvas.toBlob(b => {
+          const fr = new FileReader();
+          fr.onload = e => {
+            selectedB64 = e.target.result.split(",")[1];
+          };
+          fr.readAsDataURL(b);
+        });
+        showPreview(canvas);
+        enableButton();
+      });
+    });
+
+    sampleGrid.appendChild(wrap);
+  });
+}
+
+// ── File input ────────────────────────────────────────────────────────────
+const fileInput = document.getElementById("fileInput");
+if (fileInput) {
+  fileInput.addEventListener("change", e => {
+    const f = e.target.files?.[0];
+    if (f) loadImageFile(f);
+  });
+}
+
+window.loadImageFile = function(file) {
+  selectedFile = file;
+  document.querySelectorAll(".sample-cell").forEach(s => s.classList.remove("selected"));
+  const reader = new FileReader();
+  reader.onload = e => {
+    selectedB64 = e.target.result.split(",")[1];
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = img.width; c.height = img.height;
+      c.getContext("2d").drawImage(img, 0, 0);
+      showPreview(c);
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+  enableButton();
+};
+
+function showPreview(canvas) {
+  const zone = document.getElementById("uploadZone");
+  const content = document.getElementById("uploadContent");
+  const preview = document.getElementById("previewCanvas");
+  if (!zone || !content || !preview) return;
+  content.style.display = "none";
+  preview.style.display = "block";
+  preview.width  = canvas.width;
+  preview.height = canvas.height;
+  preview.getContext("2d").drawImage(canvas, 0, 0);
+}
+
+function enableButton() {
+  const btn  = document.getElementById("analyseBtn");
+  const text = document.getElementById("btnText");
+  if (!btn || !text) return;
+  btn.disabled = false;
+  text.textContent = "Analyse Cell";
+}
+
+// ── Analyse button ────────────────────────────────────────────────────────
+document.getElementById("analyseBtn")?.addEventListener("click", runAnalysis);
+
+async function runAnalysis() {
+  if (!selectedFile) return;
+
+  const btn     = document.getElementById("analyseBtn");
+  const text    = document.getElementById("btnText");
+  const spinner = document.getElementById("btnSpinner");
+  btn.disabled  = true;
+  text.textContent = "Analysing…";
+  spinner.style.display = "block";
+
+  const model = document.querySelector(".seg-btn.active")?.dataset.value || "efficientnetb0";
+
+  const form = new FormData();
+  form.append("image", selectedFile);
+  form.append("model", model);
+
+  try {
+    const res  = await fetch("/api/detect/upload", { method: "POST", body: form });
+    const data = await res.json();
+
+    if (!data.success) {
+      showToast(`Error: ${data.error}`, "error");
+      return;
+    }
+
+    lastPrediction = data.prediction;
+    renderResult(data);
+
+  } catch (err) {
+    showToast("Network error. Is the server running?", "error");
+    console.error(err);
+  } finally {
+    btn.disabled = false;
+    text.textContent = "Analyse Cell";
+    spinner.style.display = "none";
+  }
+}
+
+// ── Render result ─────────────────────────────────────────────────────────
+function renderResult(data) {
+  const pred   = data.prediction;
+  const interp = data.interpretation;
+  const isP    = pred.label === "Parasitized";
+  const conf   = pred.confidence;
+
+  // Show panel
+  const panel = document.getElementById("resultPanel");
+  panel.style.display = "block";
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  // Verdict
+  const banner = document.getElementById("verdictBanner");
+  banner.className = `verdict-banner ${isP ? "parasitized" : "uninfected"}`;
+  document.getElementById("verdictIcon").textContent  = isP ? "⚠" : "✓";
+  document.getElementById("verdictLabel").textContent = pred.label.toUpperCase();
+  document.getElementById("verdictConf").textContent  = `${conf}% confidence · ${pred.model}`;
+  document.getElementById("verdictTime").textContent  = `${pred.inference_time_ms}ms`;
+  document.getElementById("resultModelLabel").textContent = pred.model + (pred.demo_mode ? " (demo)" : "");
+
+  // Prob bars
+  const pPct = pred.parasitized_prob * 100;
+  const uPct = pred.uninfected_prob  * 100;
+  document.getElementById("pPct").textContent = pPct.toFixed(1) + "%";
+  document.getElementById("uPct").textContent = uPct.toFixed(1) + "%";
+  setTimeout(() => {
+    document.getElementById("pFill").style.width = pPct + "%";
+    document.getElementById("uFill").style.width = uPct + "%";
+  }, 60);
+
+  // Gemini interpretation
+  renderGeminiCards(interp);
+}
+
+function renderGeminiCards(interp) {
+  const grid = document.getElementById("geminiGrid");
+  if (!grid) return;
+
+  const fields = [
+    { key: "VISUAL FINDINGS",       val: interp.visual_findings },
+    { key: "PARASITE STAGE",        val: interp.parasite_stage },
+    { key: "MODEL AGREEMENT",       val: interp.model_agreement },
+    { key: "CLINICAL URGENCY",      val: interp.clinical_urgency },
+    { key: "RECOMMENDED ACTION",    val: interp.recommended_action },
+    { key: "CONFIDENCE ASSESSMENT", val: interp.confidence_assessment },
+  ];
+
+  grid.innerHTML = fields.map(f => `
+    <div class="gemini-card">
+      <div class="gem-key">${f.key}</div>
+      <div class="gem-val">${f.val || "—"}</div>
+    </div>
+  `).join("");
+}
+
+// ── Deep clinical report ──────────────────────────────────────────────────
+document.getElementById("deepReportBtn")?.addEventListener("click", async () => {
+  if (!lastPrediction) return;
+  const scenario = document.getElementById("scenarioSelect")?.value || "hospital";
+  const btn = document.getElementById("deepReportBtn");
+  btn.textContent = "Generating…"; btn.disabled = true;
+
+  try {
+    const res  = await fetch("/api/analysis/deep-analysis", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify({
+        prediction: lastPrediction,
+        scenario,
+        image_b64: selectedB64,
+      }),
+    });
+    const data = await res.json();
+    if (data.success) renderDeepReport(data.report);
+    else showToast("Report failed: " + data.error, "error");
+
+  } catch (err) {
+    showToast("Network error", "error");
+  } finally {
+    btn.textContent = "📋 Generate Clinical Report"; btn.disabled = false;
+  }
+});
+
+function renderDeepReport(r) {
+  const el = document.getElementById("deepReport");
+  el.style.display = "block";
+  el.innerHTML = `
+    <div class="rep-title">✦ Gemini Clinical Report</div>
+    ${[
+      ["EXECUTIVE SUMMARY", r.executive_summary],
+      ["DIAGNOSIS",         r.diagnosis],
+      ["SPECIES SUSPICION", r.species_suspicion],
+      ["TREATMENT",         r.treatment_protocol],
+      ["FOLLOW-UP",         r.follow_up],
+      ["EPIEMIOLOGY NOTE",  r.epidemiological_note],
+      ["LIMITATIONS",       r.limitations],
+      ["REPORT CONFIDENCE", r.report_confidence],
+    ].map(([k, v]) => `
+      <div class="rep-row">
+        <div class="rep-key">${k}</div>
+        <div class="rep-val">${v || "—"}</div>
+      </div>
+    `).join("")}
+  `;
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
